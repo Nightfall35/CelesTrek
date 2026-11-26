@@ -35,11 +35,8 @@ export function gmstAt(date = new Date()) {
   return satellite.gstime(date);
 }
 
-export function lookAnglesAt(satrec, observer, date = new Date()) {
-  const pv = satellite.propagate(satrec, date);
-  if (!pv.position) return null;
-
-  const ecf = satellite.eciToEcf(pv.position, satellite.gstime(date));
+export function lookAnglesFromEci(observer, position, date) {
+  const ecf = satellite.eciToEcf(position, satellite.gstime(date));
   const look = satellite.ecfToLookAngles(
     {
       latitude: satellite.degreesToRadians(observer.lat),
@@ -54,6 +51,12 @@ export function lookAnglesAt(satrec, observer, date = new Date()) {
     elevation: (look.elevation * 180) / Math.PI,
     rangeKm: look.rangeSat
   };
+}
+
+export function lookAnglesAt(satrec, observer, date = new Date()) {
+  const pv = satellite.propagate(satrec, date);
+  if (!pv.position) return null;
+  return lookAnglesFromEci(observer, pv.position, date);
 }
 
 export function eciAtMs(satrec, ms) {

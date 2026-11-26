@@ -32,6 +32,7 @@
     .note { font-size: .8rem; color: #8a96ad; margin-top: .3rem; }
     .item { padding: .4rem 0; border-top: 1px solid #1a2438; font-variant-numeric: tabular-nums; }
     .item small { display: block; color: #8a96ad; }
+    .item small.vis { color: #9be564; }
     .clickable { cursor: pointer; }
     .clickable:hover { background: rgba(95, 209, 255, .08); }
     .empty { color: #8a96ad; }
@@ -85,10 +86,11 @@
     </section>
 
     <section>
-      <h2>Next passes (above 10°, 24 h)</h2>
+      <h2 id="passTitle">Next passes (above 10°, 24 h)</h2>
       <div class="row"><input id="passFilter" type="search" value="ISS (ZARYA)" placeholder="Filter by name"></div>
       <div class="row"><select id="sat"></select></div>
       <label class="check"><input id="showOrbit" type="checkbox" checked> Show orbit path and ground track</label>
+      <label class="check"><input id="visibleOnly" type="checkbox"> Only visible passes (dark sky, satellite sunlit)</label>
       <div id="passes"></div>
     </section>
 
@@ -136,6 +138,8 @@
     const conjList = $('conjList');
     const pauseBtn = $('pauseBtn');
     const showOrbit = $('showOrbit');
+    const visibleOnly = $('visibleOnly');
+    const passTitle = $('passTitle');
     const speedButtons = [...document.querySelectorAll('#timebar [data-speed]')];
 
     const compass = az => COMPASS[Math.round(az / 45) % 8];
@@ -210,11 +214,17 @@
           return;
         }
 
-        const passes = findPasses(rec.satrec, observer, { hours: 24, minPeakDeg: 10 }).slice(0, 6);
+        const hours = visibleOnly.checked ? 72 : 24;
+        passTitle.textContent = `Next ${visibleOnly.checked ? 'visible ' : ''}passes (above 10°, ${hours} h)`;
+
+        const found = findPasses(rec.satrec, observer, { hours, minPeakDeg: 10 });
+        const passes = (visibleOnly.checked ? found.filter(p => p.visible) : found).slice(0, 6);
 
         if (!passes.length) {
           passList.className = 'empty';
-          passList.textContent = 'No passes above 10° in the next 24 hours';
+          passList.textContent = visibleOnly.checked
+            ? 'No visible passes in the next 72 hours'
+            : 'No passes above 10° in the next 24 hours';
           return;
         }
 
@@ -229,6 +239,16 @@
           const detail = document.createElement('small');
           detail.textContent = `Peak ${p.peakElevation.toFixed(0)}° at ${clock(p.peakTime)}, ${compass(p.startAzimuth)} → ${compass(p.endAzimuth)}`;
           row.appendChild(detail);
+
+          const sky = document.createElement('small');
+          if (p.visible) {
+            sky.className = 'vis';
+            sky.textContent = `Visible ${clockSec(p.visible.start)}–${clockSec(p.visible.end)}, up to ${p.visible.peakElevation.toFixed(0)}°`;
+          } else {
+            sky.textContent = p.reason === 'daylight' ? 'Not visible: sky too bright' : 'Not visible: satellite in Earth’s shadow';
+          }
+          row.appendChild(sky);
+
           passList.appendChild(row);
         }
       }
@@ -412,6 +432,7 @@
         renderPasses();
       });
       showOrbit.addEventListener('change', updateTracked);
+      visibleOnly.addEventListener('change', renderPasses);
       $('infoClose').addEventListener('click', () => {
         clearSelection();
         refreshHud();

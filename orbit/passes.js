@@ -1,6 +1,8 @@
-import { lookAnglesAt } from './propagate.js';
+import { lookAnglesAt, eciAtMs } from './propagate.js';
+import { sunElevationAt, isSunlit } from './sun.js';
 
 const STEP_MS = 30000;
+const VISIBILITY_STEP_MS = 10000;
 
 function elevationAt(satrec, observer, ms) {
   const look = lookAnglesAt(satrec, observer, new Date(ms));
@@ -31,8 +33,32 @@ function azimuthAt(satrec, observer, ms) {
   return lookAnglesAt(satrec, observer, new Date(ms))?.azimuth ?? 0;
 }
 
-function finish(satrec, observer, current, endMs) {
+function visibilityWindow(satrec, observer, startMs, endMs, darkSunDeg, minElDeg) {
+  let first = null;
+  let last = null;
+  let peakElevation = -90;
+
+  for (let ms = startMs; ms <= endMs; ms += VISIBILITY_STEP_MS) {
+    const look = lookAnglesAt(satrec, observer, new Date(ms));
+    if (!look || look.elevation < minElDeg) continue;
+    if (sunElevationAt(observer, ms) > darkSunDeg) continue;
+
+    const pv = eciAtMs(satrec, ms);
+    if (!pv || !isSunlit(pv.position, ms)) continue;
+
+    if (first === null) first = ms;
+    last = ms;
+    peakElevation = Math.max(peakElevation, look.elevation);
+  }
+
+  return first === null ? null : { start: first, end: last, peakElevation };
+}
+
+function finish(satrec, observer, current, endMs, { darkSunDeg, visibleMinElDeg }) {
   const peak = refinePeak(satrec, observer, current.peakMs);
+  const visible = visibilityWindow(satrec, observer, current.startMs, endMs, darkSunDeg, visibleMinElDeg);
+  const sunElevation = sunElevationAt(observer, peak.ms);
+
   return {
     start: current.startMs,
     end: endMs,
@@ -40,14 +66,22 @@ function finish(satrec, observer, current, endMs) {
     peakElevation: peak.el,
     startAzimuth: azimuthAt(satrec, observer, current.startMs),
     endAzimuth: azimuthAt(satrec, observer, endMs),
-    inProgress: Boolean(current.inProgress)
+    inProgress: Boolean(current.inProgress),
+    visible,
+    sunElevation,
+    reason: visible ? null : sunElevation > darkSunDeg ? 'daylight' : 'shadow'
   };
 }
 
-export function findPasses(satrec, observer, { startDate = new Date(), hours = 24, minPeakDeg = 10 } = {}) {
+export function findPasses(
+  satrec,
+  observer,
+  { startDate = new Date(), hours = 24, minPeakDeg = 10, visibleMinElDeg = 10, darkSunDeg = -6 } = {}
+) {
   const startMs = startDate.getTime();
   const endMs = startMs + hours * 3600000;
   const passes = [];
+  const vis = { darkSunDeg, visibleMinElDeg };
 
   let prevMs = startMs;
   let prevEl = elevationAt(satrec, observer, startMs);
@@ -68,7 +102,7 @@ export function findPasses(satrec, observer, { startDate = new Date(), hours = 2
     }
 
     if (el <= 0 && prevEl > 0 && current) {
-      const pass = finish(satrec, observer, current, refineCrossing(satrec, observer, t, prevMs));
+      const pass = finish(satrec, observer, current, refineCrossing(satrec, observer, t, prevMs), vis);
       if (pass.peakElevation >= minPeakDeg) passes.push(pass);
       current = null;
     }
