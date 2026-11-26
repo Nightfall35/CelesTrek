@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit Visualizer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #05070d; color: #dfe6f3; font: 14px/1.5 system-ui, sans-serif; overflow: hidden; }
+    #globe { position: fixed; inset: 0; }
+    #hud { position: fixed; top: 1rem; left: 1rem; pointer-events: none; text-shadow: 0 0 6px #000; }
+    #hud h1 { margin: 0 0 .25rem; font-size: 1.1rem; }
+    #readout { color: #ffd36b; font-variant-numeric: tabular-nums; }
+    #panel { position: fixed; top: 1rem; right: 1rem; width: 300px; max-height: calc(100% - 2rem); overflow-y: auto; box-sizing: border-box; padding: .9rem; background: rgba(11, 15, 26, .85); border: 1px solid #243049; border-radius: 8px; }
+    #panel h2 { margin: 0 0 .5rem; font-size: .95rem; color: #8a96ad; font-weight: 500; }
+    #panel section + section { margin-top: 1rem; }
+    .row { display: flex; gap: .4rem; margin-bottom: .4rem; }
+    .row label { flex: 1; font-size: .75rem; color: #8a96ad; }
+    input, select, button { width: 100%; box-sizing: border-box; padding: .3rem .4rem; background: #0b0f1a; color: #dfe6f3; border: 1px solid #243049; border-radius: 4px; font: inherit; }
+    button { cursor: pointer; }
+    button:hover { border-color: #5fd1ff; }
+    #locStatus { font-size: .8rem; color: #8a96ad; margin-top: .3rem; }
+    .pass { padding: .4rem 0; border-top: 1px solid #1a2438; font-variant-numeric: tabular-nums; }
+    .pass small { display: block; color: #8a96ad; }
+    .empty { color: #8a96ad; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="globe"></div>
+
+  <div id="hud">
+    <h1>Orbit Visualizer</h1>
+    <div id="status">Loading…</div>
+    <div id="readout"></div>
+  </div>
+
+  <div id="panel">
+    <section>
+      <h2>Your location</h2>
+      <button id="geoBtn" type="button">Use my location</button>
+      <div class="row" style="margin-top:.5rem">
+        <label>Lat<input id="lat" type="number" step="any" placeholder="°"></label>
+        <label>Lon<input id="lon" type="number" step="any" placeholder="°"></label>
+        <label>Height (m)<input id="height" type="number" step="any" placeholder="0"></label>
+      </div>
+      <button id="applyBtn" type="button">Apply</button>
+      <div id="locStatus"></div>
+    </section>
+    <section>
+      <h2>Next passes (above 10°, 24 h)</h2>
+      <div class="row"><select id="sat"></select></div>
+      <div id="passes"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import { loadSatellites } from './data.js';
+    import { buildRecords, positionAt } from './propagate.js';
+    import { createGlobe } from './globe.js';
+    import { findPasses } from './passes.js';
+
+    const STORAGE_KEY = 'orbit:observer';
+    const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+    const $ = id => document.getElementById(id);
+    const status = $('status');
+    const readout = $('readout');
+    const passList = $('passes');
+    const locStatus = $('locStatus');
+    const latInput = $('lat');
+    const lonInput = $('lon');
+    const heightInput = $('height');
+    const satSelect = $('sat');
+
+    const compass = az => COMPASS[Math.round(az / 45) % 8];
+    const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const day = ms => new Date(ms).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+
+    function loadObserver() {
+      try {
+        const o = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (o && Number.isFinite(o.lat) && Number.isFinite(o.lon)) return o;
+      } catch {}
+      return null;
+    }
+
+    try {
+      const sats = await loadSatellites('stations');
+      const records = buildRecords(sats);
+      status.textContent = `${records.length} satellites`;
+
+      const globe = createGlobe($('globe'), records);
+
+      records.forEach((rec, i) => {
+        const option = document.createElement('option');
+        option.value = i;
+        option.textContent = rec.name;
+        satSelect.appendChild(option);
+      });
+      const issIndex = records.findIndex(r => r.name.startsWith('ISS'));
+      satSelect.value = issIndex >= 0 ? issIndex : 0;
+
+      let observer = null;
+
+      function renderPasses() {
+        passList.replaceChildren();
+
+        if (!observer) {
+          passList.className = 'empty';
+          passList.textContent = 'Set your location to see passes';
+          return;
+        }
+
+        const rec = records[Number(satSelect.value)];
+        const passes = findPasses(rec.satrec, observer, { hours: 24, minPeakDeg: 10 }).slice(0, 6);
+
+        if (!passes.length) {
+          passList.className = 'empty';
+          passList.textContent = 'No passes above 10° in the next 24 hours';
+          return;
+        }
+
+        passList.className = '';
+        for (const p of passes) {
+          const row = document.createElement('div');
+          row.className = 'pass';
+          const mins = Math.max(1, Math.round((p.end - p.start) / 60000));
+          row.textContent = p.inProgress
+            ? `Now until ${clock(p.end)} (${mins} min)`
+            : `${day(p.start)}, ${clock(p.start)} (${mins} min)`;
+          const detail = document.createElement('small');
+          detail.textContent = `Peak ${p.peakElevation.toFixed(0)}° at ${clock(p.peakTime)}, ${compass(p.startAzimuth)} → ${compass(p.endAzimuth)}`;
+          row.appendChild(detail);
+          passList.appendChild(row);
+        }
+      }
+
+      function applyObserver(o) {
+        observer = o;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(o));
+        } catch {}
+        latInput.value = o.lat.toFixed(4);
+        lonInput.value = o.lon.toFixed(4);
+        heightInput.value = Math.round(o.heightM);
+        locStatus.textContent = 'Location set';
+        globe.setObserver(o.lat, o.lon);
+        renderPasses();
+      }
+
+      $('geoBtn').addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          locStatus.textContent = 'Geolocation is not available in this browser';
+          return;
+        }
+        locStatus.textContent = 'Requesting location…';
+        navigator.geolocation.getCurrentPosition(
+          pos => applyObserver({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            heightM: pos.coords.altitude ?? 0
+          }),
+          err => { locStatus.textContent = `Location unavailable: ${err.message}`; }
+        );
+      });
+
+      $('applyBtn').addEventListener('click', () => {
+        const lat = parseFloat(latInput.value);
+        const lon = parseFloat(lonInput.value);
+        const heightM = heightInput.value === '' ? 0 : parseFloat(heightInput.value);
+        const valid = Number.isFinite(lat) && Math.abs(lat) <= 90
+          && Number.isFinite(lon) && Math.abs(lon) <= 180
+          && Number.isFinite(heightM);
+        if (!valid) {
+          locStatus.textContent = 'Enter lat (−90 to 90) and lon (−180 to 180)';
+          return;
+        }
+        applyObserver({ lat, lon, heightM });
+      });
+
+      satSelect.addEventListener('change', renderPasses);
+
+      const saved = loadObserver();
+      if (saved) applyObserver({ ...saved, heightM: saved.heightM || 0 });
+      else renderPasses();
+
+      setInterval(renderPasses, 60000);
+
+      const tracked = records[issIndex >= 0 ? issIndex : 0];
+      setInterval(() => {
+        const p = positionAt(tracked.satrec, new Date());
+        readout.textContent = p
+          ? `${tracked.name}: ${p.lat.toFixed(2)}°, ${p.lon.toFixed(2)}°, ${p.altKm.toFixed(0)} km`
+          : '';
+      }, 500);
+    } catch (err) {
+      status.textContent = `Failed to load: ${err.message}`;
+    }
+  </script>
+</body>
+</html>

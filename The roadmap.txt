@@ -1,0 +1,19 @@
+Data : fetch TLEs from CELESTTRAK
+propagation: turn TLE into position at a given time(SGP4)
+Globe: render satelites on a 3D globe
+passses: predict when satelite is visbile from your location 
+conjunction: flag close approaches between objects
+
+
+step 1: data 
+A TLE(two line element set ) is a compact snapshot of a satelites orbit. it looks like this 
+ISS (ZARYA)
+1 25544U 98067A   26320.51782528  .00016717  00000+0  10270-3 0  9993
+2 25544  51.6400 208.9163 0006317  69.9862  25.2906 15.50377579 99999
+
+Line 0: name.
+Line 1: satellite ID (25544), plus the epoch (26320.5178… = year 26, day 320.52). The epoch tells you when the data was valid.
+Line 2: the orbit itself: inclination, RAAN, eccentricity, argument of perigee, mean anomaly, and mean motion (revolutions per day)
+
+TLEs go stale and degrade in days or weeks 
+solution : fetch regular intervals and show epoch 
