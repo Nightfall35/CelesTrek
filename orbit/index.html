@@ -9,18 +9,31 @@
     #globe { position: fixed; inset: 0; }
     #hud { position: fixed; top: 1rem; left: 1rem; pointer-events: none; text-shadow: 0 0 6px #000; }
     #hud h1 { margin: 0 0 .25rem; font-size: 1.1rem; }
-    #readout { color: #ffd36b; font-variant-numeric: tabular-nums; }
-    #panel { position: fixed; top: 1rem; right: 1rem; width: 300px; max-height: calc(100% - 2rem); overflow-y: auto; box-sizing: border-box; padding: .9rem; background: rgba(11, 15, 26, .85); border: 1px solid #243049; border-radius: 8px; }
+    #info { position: fixed; left: 1rem; bottom: 1rem; width: 260px; box-sizing: border-box; padding: .7rem .9rem; background: rgba(11, 15, 26, .88); border: 1px solid #243049; border-radius: 8px; font-variant-numeric: tabular-nums; }
+    #info h3 { margin: 0 0 .25rem; padding-right: 1.5rem; font-size: .95rem; color: #ffd36b; }
+    #info div { font-size: .8rem; color: #8a96ad; }
+    #infoClose { position: absolute; top: .3rem; right: .4rem; width: auto; padding: 0 .4rem; border: none; background: transparent; color: #8a96ad; font-size: 1.1rem; line-height: 1.4; }
+    #simClock { color: #ff9f6b; font-variant-numeric: tabular-nums; }
+    #liveBtn { pointer-events: auto; width: auto; margin-top: .4rem; padding: .25rem .7rem; }
+    #timebar { pointer-events: auto; display: flex; gap: .3rem; margin-top: .4rem; }
+    #timebar button { width: auto; padding: .2rem .6rem; }
+    #timebar button.active { border-color: #5fd1ff; color: #5fd1ff; }
+    .check { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: #8a96ad; }
+    .check input { width: auto; }
+    #panel { position: fixed; top: 1rem; right: 1rem; width: 320px; max-height: calc(100% - 2rem); overflow-y: auto; box-sizing: border-box; padding: .9rem; background: rgba(11, 15, 26, .88); border: 1px solid #243049; border-radius: 8px; }
     #panel h2 { margin: 0 0 .5rem; font-size: .95rem; color: #8a96ad; font-weight: 500; }
-    #panel section + section { margin-top: 1rem; }
+    #panel section + section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #243049; }
     .row { display: flex; gap: .4rem; margin-bottom: .4rem; }
     .row label { flex: 1; font-size: .75rem; color: #8a96ad; }
     input, select, button { width: 100%; box-sizing: border-box; padding: .3rem .4rem; background: #0b0f1a; color: #dfe6f3; border: 1px solid #243049; border-radius: 4px; font: inherit; }
     button { cursor: pointer; }
-    button:hover { border-color: #5fd1ff; }
-    #locStatus { font-size: .8rem; color: #8a96ad; margin-top: .3rem; }
-    .pass { padding: .4rem 0; border-top: 1px solid #1a2438; font-variant-numeric: tabular-nums; }
-    .pass small { display: block; color: #8a96ad; }
+    button:hover:not(:disabled) { border-color: #5fd1ff; }
+    button:disabled { opacity: .5; cursor: default; }
+    .note { font-size: .8rem; color: #8a96ad; margin-top: .3rem; }
+    .item { padding: .4rem 0; border-top: 1px solid #1a2438; font-variant-numeric: tabular-nums; }
+    .item small { display: block; color: #8a96ad; }
+    .clickable { cursor: pointer; }
+    .clickable:hover { background: rgba(95, 209, 255, .08); }
     .empty { color: #8a96ad; }
   </style>
   <script type="importmap">
@@ -38,7 +51,24 @@
   <div id="hud">
     <h1>Orbit Visualizer</h1>
     <div id="status">Loading…</div>
-    <div id="readout"></div>
+    <div id="simClock"></div>
+    <div id="timebar">
+      <button id="pauseBtn" type="button">Pause</button>
+      <button type="button" data-speed="1">1×</button>
+      <button type="button" data-speed="10">10×</button>
+      <button type="button" data-speed="60">60×</button>
+      <button type="button" data-speed="600">600×</button>
+    </div>
+    <button id="liveBtn" type="button" hidden>Back to live</button>
+  </div>
+
+  <div id="info" hidden>
+    <button id="infoClose" type="button" aria-label="Clear selection">×</button>
+    <h3 id="infoName"></h3>
+    <div id="infoId"></div>
+    <div id="infoMotion"></div>
+    <div id="infoPos"></div>
+    <div id="infoAge"></div>
   </div>
 
   <div id="panel">
@@ -51,17 +81,31 @@
         <label>Height (m)<input id="height" type="number" step="any" placeholder="0"></label>
       </div>
       <button id="applyBtn" type="button">Apply</button>
-      <div id="locStatus"></div>
+      <div id="locStatus" class="note"></div>
     </section>
+
     <section>
       <h2>Next passes (above 10°, 24 h)</h2>
+      <div class="row"><input id="passFilter" type="search" value="ISS (ZARYA)" placeholder="Filter by name"></div>
       <div class="row"><select id="sat"></select></div>
+      <label class="check"><input id="showOrbit" type="checkbox" checked> Show orbit path and ground track</label>
       <div id="passes"></div>
+    </section>
+
+    <section>
+      <h2>Close approaches (next 24 h)</h2>
+      <div class="row">
+        <label>Miss distance under (km)<input id="threshold" type="number" min="0.1" max="50" step="any" value="10"></label>
+      </div>
+      <button id="conjBtn" type="button">Screen all satellites</button>
+      <div id="conjStatus" class="note"></div>
+      <div id="conjList"></div>
+      <div class="note">Predictions from public orbit data, not collision probabilities. Click a result to watch it on the globe.</div>
     </section>
   </div>
 
   <script type="module">
-    import { loadSatellites } from './data.js';
+    import { loadSatellites, epochAgeHours } from './data.js';
     import { buildRecords, positionAt } from './propagate.js';
     import { createGlobe } from './globe.js';
     import { findPasses } from './passes.js';
@@ -71,16 +115,32 @@
 
     const $ = id => document.getElementById(id);
     const status = $('status');
-    const readout = $('readout');
+    const info = $('info');
+    const infoName = $('infoName');
+    const infoId = $('infoId');
+    const infoMotion = $('infoMotion');
+    const infoPos = $('infoPos');
+    const infoAge = $('infoAge');
+    const simClock = $('simClock');
+    const liveBtn = $('liveBtn');
     const passList = $('passes');
     const locStatus = $('locStatus');
     const latInput = $('lat');
     const lonInput = $('lon');
     const heightInput = $('height');
     const satSelect = $('sat');
+    const passFilter = $('passFilter');
+    const thresholdInput = $('threshold');
+    const conjBtn = $('conjBtn');
+    const conjStatus = $('conjStatus');
+    const conjList = $('conjList');
+    const pauseBtn = $('pauseBtn');
+    const showOrbit = $('showOrbit');
+    const speedButtons = [...document.querySelectorAll('#timebar [data-speed]')];
 
     const compass = az => COMPASS[Math.round(az / 45) % 8];
     const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const clockSec = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const day = ms => new Date(ms).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 
     function loadObserver() {
@@ -92,25 +152,57 @@
     }
 
     try {
-      const sats = await loadSatellites('stations');
+      status.textContent = 'Loading satellites…';
+      let sats;
+      let note = '';
+      try {
+        sats = await loadSatellites('active');
+      } catch {
+        sats = await loadSatellites('stations');
+        note = ' (active catalog unavailable, showing stations only)';
+      }
+
       const records = buildRecords(sats);
-      status.textContent = `${records.length} satellites`;
+      const indexById = new Map(records.map((r, i) => [r.id, i]));
+      status.textContent = `${records.length} satellites${note}`;
 
-      const globe = createGlobe($('globe'), records);
-
-      records.forEach((rec, i) => {
-        const option = document.createElement('option');
-        option.value = i;
-        option.textContent = rec.name;
-        satSelect.appendChild(option);
-      });
-      const issIndex = records.findIndex(r => r.name.startsWith('ISS'));
-      satSelect.value = issIndex >= 0 ? issIndex : 0;
+      const globe = createGlobe($('globe'), records, { onPick: handlePick });
 
       let observer = null;
 
+      function fillSatOptions(forceIndex = -1) {
+        const q = passFilter.value.trim().toLowerCase();
+        satSelect.replaceChildren();
+        let shown = 0;
+
+        const add = i => {
+          const option = document.createElement('option');
+          option.value = i;
+          option.textContent = records[i].name;
+          satSelect.appendChild(option);
+          shown++;
+        };
+
+        if (forceIndex >= 0) add(forceIndex);
+        for (let i = 0; i < records.length && shown < 50; i++) {
+          if (i === forceIndex || !records[i].name.toLowerCase().includes(q)) continue;
+          add(i);
+        }
+      }
+
+      function selectedRecord() {
+        return satSelect.value === '' ? null : records[Number(satSelect.value)];
+      }
+
       function renderPasses() {
         passList.replaceChildren();
+        const rec = selectedRecord();
+
+        if (!rec) {
+          passList.className = 'empty';
+          passList.textContent = 'No satellite selected';
+          return;
+        }
 
         if (!observer) {
           passList.className = 'empty';
@@ -118,7 +210,6 @@
           return;
         }
 
-        const rec = records[Number(satSelect.value)];
         const passes = findPasses(rec.satrec, observer, { hours: 24, minPeakDeg: 10 }).slice(0, 6);
 
         if (!passes.length) {
@@ -130,7 +221,7 @@
         passList.className = '';
         for (const p of passes) {
           const row = document.createElement('div');
-          row.className = 'pass';
+          row.className = 'item';
           const mins = Math.max(1, Math.round((p.end - p.start) / 60000));
           row.textContent = p.inProgress
             ? `Now until ${clock(p.end)} (${mins} min)`
@@ -153,6 +244,132 @@
         locStatus.textContent = 'Location set';
         globe.setObserver(o.lat, o.lon);
         renderPasses();
+      }
+
+      let worker = null;
+      let lastSpeed = 1;
+
+      function updateTracked() {
+        const rec = selectedRecord();
+        globe.setTracked(showOrbit.checked && rec ? Number(satSelect.value) : -1);
+      }
+
+      function selectRecord(index) {
+        passFilter.value = records[index].name;
+        fillSatOptions(index);
+        satSelect.value = String(index);
+        updateTracked();
+        renderPasses();
+      }
+
+      function clearSelection() {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = 'No selection';
+        satSelect.prepend(option);
+        satSelect.value = '';
+        updateTracked();
+        renderPasses();
+      }
+
+      function handlePick(index) {
+        if (index >= 0) selectRecord(index);
+        else clearSelection();
+        refreshHud();
+      }
+
+      function updateInfo(simMs) {
+        const rec = selectedRecord();
+        const p = rec && positionAt(rec.satrec, new Date(simMs));
+        info.hidden = !p;
+        if (!p) return;
+        infoName.textContent = rec.name;
+        infoId.textContent = `NORAD ${rec.id}`;
+        infoMotion.textContent = `${p.altKm.toFixed(0)} km altitude · ${p.speedKms.toFixed(2)} km/s`;
+        infoPos.textContent = `${p.lat.toFixed(2)}°, ${p.lon.toFixed(2)}°`;
+        infoAge.textContent = `Orbit data ${epochAgeHours({ EPOCH: rec.epoch }).toFixed(1)} h old`;
+      }
+
+      function refreshHud() {
+        const live = globe.isLive();
+        const simMs = globe.simTime();
+        const speed = globe.getSpeed();
+        updateInfo(simMs);
+        simClock.textContent = live
+          ? ''
+          : `${speed === 0 ? 'Paused at' : 'Simulated time:'} ${new Date(simMs).toLocaleString()}${speed > 1 ? ` (${speed}×)` : ''}`;
+        liveBtn.hidden = live;
+        pauseBtn.textContent = speed === 0 ? 'Resume' : 'Pause';
+        speedButtons.forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === speed));
+      }
+
+      function renderConjunctions(events, screened, thresholdKm) {
+        conjList.replaceChildren();
+
+        if (!events.length) {
+          conjStatus.textContent = `No approaches under ${thresholdKm} km among ${screened} objects in the next 24 hours`;
+          return;
+        }
+
+        conjStatus.textContent = `${events.length} approaches under ${thresholdKm} km among ${screened} objects`;
+
+        const sorted = [...events].sort((a, b) => a.missKm - b.missKm).slice(0, 50);
+        for (const ev of sorted) {
+          const row = document.createElement('div');
+          row.className = 'item clickable';
+          row.textContent = `${ev.nameA} × ${ev.nameB}`;
+          const detail = document.createElement('small');
+          detail.textContent = `${day(ev.tcaMs)} ${clockSec(ev.tcaMs)} · miss ${ev.missKm.toFixed(2)} km · ${ev.relKms.toFixed(1)} km/s`;
+          row.appendChild(detail);
+
+          row.addEventListener('click', () => {
+            const a = indexById.get(ev.idA);
+            const b = indexById.get(ev.idB);
+            if (a === undefined || b === undefined) return;
+            globe.highlight(a, b);
+            globe.setSpeed(1);
+            globe.jumpTo(ev.tcaMs - 20000);
+            lastSpeed = 1;
+            refreshHud();
+          });
+
+          conjList.appendChild(row);
+        }
+      }
+
+      function runScreening() {
+        const thresholdKm = parseFloat(thresholdInput.value);
+        if (!Number.isFinite(thresholdKm) || thresholdKm <= 0 || thresholdKm > 50) {
+          conjStatus.textContent = 'Enter a miss distance between 0 and 50 km';
+          return;
+        }
+
+        if (worker) worker.terminate();
+        conjList.replaceChildren();
+        conjBtn.disabled = true;
+        conjStatus.textContent = 'Screening… 0%';
+
+        worker = new Worker('./conjunctions.worker.js', { type: 'module' });
+
+        worker.onmessage = ({ data }) => {
+          if (data.type === 'progress') {
+            conjStatus.textContent = `Screening… ${Math.round(data.fraction * 100)}%`;
+            return;
+          }
+          conjBtn.disabled = false;
+          if (data.type === 'error') {
+            conjStatus.textContent = `Screening failed: ${data.message}`;
+            return;
+          }
+          renderConjunctions(data.events, data.screened, thresholdKm);
+        };
+
+        worker.onerror = e => {
+          conjBtn.disabled = false;
+          conjStatus.textContent = `Worker error: ${e.message || 'failed to start'}`;
+        };
+
+        worker.postMessage({ sats, startMs: Date.now(), hours: 24, thresholdKm, minRelKms: 0.1 });
       }
 
       $('geoBtn').addEventListener('click', () => {
@@ -185,7 +402,51 @@
         applyObserver({ lat, lon, heightM });
       });
 
-      satSelect.addEventListener('change', renderPasses);
+      passFilter.addEventListener('input', () => {
+        fillSatOptions();
+        updateTracked();
+        renderPasses();
+      });
+      satSelect.addEventListener('change', () => {
+        updateTracked();
+        renderPasses();
+      });
+      showOrbit.addEventListener('change', updateTracked);
+      $('infoClose').addEventListener('click', () => {
+        clearSelection();
+        refreshHud();
+      });
+
+      pauseBtn.addEventListener('click', () => {
+        if (globe.getSpeed() === 0) {
+          globe.setSpeed(lastSpeed);
+        } else {
+          lastSpeed = globe.getSpeed();
+          globe.setSpeed(0);
+        }
+        refreshHud();
+      });
+
+      speedButtons.forEach(b => b.addEventListener('click', () => {
+        lastSpeed = Number(b.dataset.speed);
+        globe.setSpeed(lastSpeed);
+        refreshHud();
+      }));
+      conjBtn.addEventListener('click', runScreening);
+
+      liveBtn.addEventListener('click', () => {
+        globe.goLive();
+        globe.clearHighlight();
+        lastSpeed = 1;
+        refreshHud();
+      });
+
+      fillSatOptions();
+      if (!satSelect.options.length) {
+        passFilter.value = '';
+        fillSatOptions();
+      }
+      updateTracked();
 
       const saved = loadObserver();
       if (saved) applyObserver({ ...saved, heightM: saved.heightM || 0 });
@@ -193,13 +454,8 @@
 
       setInterval(renderPasses, 60000);
 
-      const tracked = records[issIndex >= 0 ? issIndex : 0];
-      setInterval(() => {
-        const p = positionAt(tracked.satrec, new Date());
-        readout.textContent = p
-          ? `${tracked.name}: ${p.lat.toFixed(2)}°, ${p.lon.toFixed(2)}°, ${p.altKm.toFixed(0)} km`
-          : '';
-      }, 500);
+      refreshHud();
+      setInterval(refreshHud, 250);
     } catch (err) {
       status.textContent = `Failed to load: ${err.message}`;
     }

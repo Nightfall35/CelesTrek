@@ -1,12 +1,18 @@
 import * as satellite from 'https://cdn.jsdelivr.net/npm/satellite.js@6.0.0/dist/satellite.es.js';
 
 export function buildRecords(sats) {
-  return sats.map(sat => ({
-    name: sat.OBJECT_NAME,
-    id: sat.NORAD_CAT_ID,
-    epoch: sat.EPOCH,
-    satrec: satellite.json2satrec(sat)
-  }));
+  const records = [];
+  for (const sat of sats) {
+    try {
+      records.push({
+        name: sat.OBJECT_NAME,
+        id: sat.NORAD_CAT_ID,
+        epoch: sat.EPOCH,
+        satrec: satellite.json2satrec(sat)
+      });
+    } catch {}
+  }
+  return records;
 }
 
 export function positionAt(satrec, date = new Date()) {
@@ -48,4 +54,11 @@ export function lookAnglesAt(satrec, observer, date = new Date()) {
     elevation: (look.elevation * 180) / Math.PI,
     rangeKm: look.rangeSat
   };
+}
+
+export function eciAtMs(satrec, ms) {
+  const epochMs = (satrec.jdsatepoch + (satrec.jdsatepochF || 0) - 2440587.5) * 86400000;
+  const pv = satellite.sgp4(satrec, (ms - epochMs) / 60000);
+  if (!pv || !pv.position || !pv.velocity) return null;
+  return pv;
 }
