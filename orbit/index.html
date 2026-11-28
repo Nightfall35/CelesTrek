@@ -20,6 +20,8 @@
     #timebar button.active { border-color: #5fd1ff; color: #5fd1ff; }
     .check { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: #8a96ad; }
     .check input { width: auto; }
+    #legend { display: grid; grid-template-columns: 1fr 1fr; gap: .1rem .6rem; margin-top: .4rem; }
+    .swatch { width: .7rem; height: .7rem; border-radius: 50%; flex: none; }
     #panel { position: fixed; top: 1rem; right: 1rem; width: 320px; max-height: calc(100% - 2rem); overflow-y: auto; box-sizing: border-box; padding: .9rem; background: rgba(11, 15, 26, .88); border: 1px solid #243049; border-radius: 8px; }
     #panel h2 { margin: 0 0 .5rem; font-size: .95rem; color: #8a96ad; font-weight: 500; }
     #panel section + section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #243049; }
@@ -33,6 +35,9 @@
     .item { padding: .4rem 0; border-top: 1px solid #1a2438; font-variant-numeric: tabular-nums; }
     .item small { display: block; color: #8a96ad; }
     .item small.vis { color: #9be564; }
+    .item.selected { background: rgba(95, 209, 255, .1); }
+    #skyPlot { display: block; width: 100%; max-width: 288px; height: auto; aspect-ratio: 1; margin: .6rem auto 0; }
+    #skyPlot[hidden] { display: none; }
     .clickable { cursor: pointer; }
     .clickable:hover { background: rgba(95, 209, 255, .08); }
     .empty { color: #8a96ad; }
@@ -74,6 +79,12 @@
 
   <div id="panel">
     <section>
+      <h2>View</h2>
+      <label class="check"><input id="showNight" type="checkbox" checked> Show day and night</label>
+      <div id="legend"></div>
+    </section>
+
+    <section>
       <h2>Your location</h2>
       <button id="geoBtn" type="button">Use my location</button>
       <div class="row" style="margin-top:.5rem">
@@ -92,6 +103,11 @@
       <label class="check"><input id="showOrbit" type="checkbox" checked> Show orbit path and ground track</label>
       <label class="check"><input id="visibleOnly" type="checkbox"> Only visible passes (dark sky, satellite sunlit)</label>
       <div id="passes"></div>
+      <canvas id="skyPlot" width="288" height="288" hidden></canvas>
+      <div id="skyLegend" class="note" hidden>Click a pass to plot it. Green: visible. Gray: above the horizon but not visible. Blue dot: now. North is up, east is left.</div>
+      <div class="row" style="margin-top:.6rem"><button id="icsBtn" type="button">Download passes for 7 days (.ics)</button></div>
+      <label class="check"><input id="icsAll" type="checkbox"> Include passes that aren't visible</label>
+      <div id="icsStatus" class="note"></div>
     </section>
 
     <section>
@@ -110,7 +126,11 @@
     import { loadSatellites, epochAgeHours } from './data.js';
     import { buildRecords, positionAt } from './propagate.js';
     import { createGlobe } from './globe.js';
-    import { findPasses } from './passes.js';
+    import { findPasses, passTrack } from './passes.js';
+    import { sunLookAt } from './sun.js';
+    import { drawSkyPlot } from './skyplot.js';
+    import { buildIcs } from './ics.js';
+    import { CLASSES } from './classify.js';
 
     const STORAGE_KEY = 'orbit:observer';
     const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -139,6 +159,13 @@
     const pauseBtn = $('pauseBtn');
     const showOrbit = $('showOrbit');
     const visibleOnly = $('visibleOnly');
+    const showNight = $('showNight');
+    const legend = $('legend');
+    const skyPlot = $('skyPlot');
+    const skyLegend = $('skyLegend');
+    const icsBtn = $('icsBtn');
+    const icsAll = $('icsAll');
+    const icsStatus = $('icsStatus');
     const passTitle = $('passTitle');
     const speedButtons = [...document.querySelectorAll('#timebar [data-speed]')];
 
@@ -172,6 +199,24 @@
 
       const globe = createGlobe($('globe'), records, { onPick: handlePick });
 
+      const counts = globe.getClassCounts();
+      for (const cls of CLASSES) {
+        if (!counts[cls.id]) continue;
+        const row = document.createElement('label');
+        row.className = 'check';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = true;
+        input.addEventListener('change', () => globe.setClassVisible(cls.id, input.checked));
+        const swatch = document.createElement('span');
+        swatch.className = 'swatch';
+        swatch.style.background = `#${cls.color.toString(16).padStart(6, '0')}`;
+        const text = document.createElement('span');
+        text.textContent = `${cls.label} ${counts[cls.id].toLocaleString()}`;
+        row.append(input, swatch, text);
+        legend.appendChild(row);
+      }
+
       let observer = null;
 
       function fillSatOptions(forceIndex = -1) {
@@ -200,6 +245,7 @@
 
       function renderPasses() {
         passList.replaceChildren();
+        hideSky();
         const rec = selectedRecord();
 
         if (!rec) {
@@ -231,7 +277,7 @@
         passList.className = '';
         for (const p of passes) {
           const row = document.createElement('div');
-          row.className = 'item';
+          row.className = 'item clickable';
           const mins = Math.max(1, Math.round((p.end - p.start) / 60000));
           row.textContent = p.inProgress
             ? `Now until ${clock(p.end)} (${mins} min)`
@@ -249,8 +295,20 @@
           }
           row.appendChild(sky);
 
+          row.addEventListener('click', () => {
+            selectedPeak = p.peakTime;
+            markSelectedRow();
+            drawSelectedPass(rec, p);
+          });
+
           passList.appendChild(row);
         }
+
+        shownPasses = passes;
+        const chosen = passes.find(p => Math.abs(p.peakTime - selectedPeak) < 120000) || passes[0];
+        selectedPeak = chosen.peakTime;
+        markSelectedRow();
+        drawSelectedPass(rec, chosen);
       }
 
       function applyObserver(o) {
@@ -268,6 +326,76 @@
 
       let worker = null;
       let lastSpeed = 1;
+      let shownPasses = [];
+      let selectedPeak = 0;
+      let skyState = null;
+
+      function hideSky() {
+        skyPlot.hidden = true;
+        skyLegend.hidden = true;
+        skyState = null;
+        shownPasses = [];
+      }
+
+      function redrawSky() {
+        if (!skyState) return;
+        drawSkyPlot(skyPlot, { ...skyState, nowMs: globe.simTime(), formatTime: clock });
+      }
+
+      function drawSelectedPass(rec, pass) {
+        skyState = {
+          samples: passTrack(rec.satrec, observer, pass),
+          sun: sunLookAt(observer, pass.peakTime),
+          startMs: pass.start,
+          endMs: pass.end
+        };
+        skyPlot.hidden = false;
+        skyLegend.hidden = false;
+        redrawSky();
+      }
+
+      function downloadCalendar() {
+        const rec = selectedRecord();
+        if (!rec) {
+          icsStatus.textContent = 'Select a satellite first';
+          return;
+        }
+        if (!observer) {
+          icsStatus.textContent = 'Set your location first';
+          return;
+        }
+
+        const found = findPasses(rec.satrec, observer, { hours: 168, minPeakDeg: 10 });
+        const passes = found.filter(p => !p.inProgress && (icsAll.checked || p.visible));
+        if (!passes.length) {
+          icsStatus.textContent = icsAll.checked
+            ? 'No passes in the next 7 days'
+            : 'No visible passes in the next 7 days';
+          return;
+        }
+
+        const text = buildIcs({
+          passes,
+          name: rec.name,
+          noradId: rec.id,
+          orbitAgeHours: epochAgeHours({ EPOCH: rec.epoch })
+        });
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${rec.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'satellite'}-passes.ics`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        icsStatus.textContent = `Downloaded ${passes.length} pass${passes.length === 1 ? '' : 'es'}`;
+      }
+
+      function markSelectedRow() {
+        [...passList.children].forEach((el, i) => {
+          el.classList.toggle('selected', shownPasses[i]?.peakTime === selectedPeak);
+        });
+      }
 
       function updateTracked() {
         const rec = selectedRecord();
@@ -321,6 +449,7 @@
         liveBtn.hidden = live;
         pauseBtn.textContent = speed === 0 ? 'Resume' : 'Pause';
         speedButtons.forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === speed));
+        redrawSky();
       }
 
       function renderConjunctions(events, screened, thresholdKm) {
@@ -433,6 +562,8 @@
       });
       showOrbit.addEventListener('change', updateTracked);
       visibleOnly.addEventListener('change', renderPasses);
+      showNight.addEventListener('change', () => globe.setDayNight(showNight.checked));
+      icsBtn.addEventListener('click', downloadCalendar);
       $('infoClose').addEventListener('click', () => {
         clearSelection();
         refreshHud();

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { eciAtMs, gmstAt } from './propagate.js';
+import { sunEci } from './sun.js';
+import { classify, CLASSES } from './classify.js';
 
 const SCALE = 1 / 1000;
 const EARTH_RADIUS = 6.371;
@@ -37,6 +39,34 @@ export function createGlobe(container, records, { onPick } = {}) {
   ));
   scene.add(earth);
 
+  const sunDirection = new THREE.Vector3(1, 0, 0);
+  const nightShade = new THREE.Mesh(
+    new THREE.SphereGeometry(EARTH_RADIUS * 1.002, 64, 32),
+    new THREE.ShaderMaterial({
+      uniforms: { sunDir: { value: sunDirection } },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 sunDir;
+        varying vec3 vDir;
+        void main() {
+          float s = dot(normalize(vDir), normalize(sunDir));
+          float night = 1.0 - smoothstep(-0.19, 0.02, s);
+          gl_FragColor = vec4(0.02, 0.05, 0.16, night * 0.55);
+        }
+      `,
+      transparent: true,
+      depthWrite: false
+    })
+  );
+  nightShade.renderOrder = -1;
+  scene.add(nightShade);
+
   new THREE.TextureLoader().load(TEXTURE_URL, texture => {
     texture.colorSpace = THREE.SRGBColorSpace;
     earth.material.map = texture;
@@ -54,14 +84,30 @@ export function createGlobe(container, records, { onPick } = {}) {
   const stateA = new Float64Array(count * 6);
   const stateB = new Float64Array(count * 6);
   const positions = new Float32Array(count * 3);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const points = new THREE.Points(
-    geometry,
-    new THREE.PointsMaterial({ color: 0xffd36b, size: 2.2, sizeAttenuation: false })
-  );
-  points.frustumCulled = false;
-  scene.add(points);
+  const positionAttribute = new THREE.BufferAttribute(positions, 3);
+
+  const classOf = records.map(classify);
+  const members = new Map(CLASSES.map(c => [c.id, []]));
+  classOf.forEach((id, i) => members.get(id).push(i));
+
+  const layers = new Map();
+  const hiddenClasses = new Set();
+  for (const cls of CLASSES) {
+    const indices = members.get(cls.id);
+    if (!indices.length) continue;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', positionAttribute);
+    geo.setIndex(new THREE.BufferAttribute(Uint32Array.from(indices), 1));
+
+    const layer = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({ color: cls.color, size: cls.size, sizeAttenuation: false })
+    );
+    layer.frustumCulled = false;
+    scene.add(layer);
+    layers.set(cls.id, { points: layer, count: indices.length });
+  }
 
   function makeMarkerPoints(color, size, n) {
     const array = new Float32Array(n * 3);
@@ -167,7 +213,7 @@ export function createGlobe(container, records, { onPick } = {}) {
       positions[i * 3 + 1] = z * SCALE;
       positions[i * 3 + 2] = -y * SCALE;
     }
-    geometry.attributes.position.needsUpdate = true;
+    positionAttribute.needsUpdate = true;
 
     for (let k = 0; k < 2; k++) {
       if (highlighted[k] < 0) continue;
@@ -273,6 +319,24 @@ export function createGlobe(container, records, { onPick } = {}) {
     forceRefresh = true;
   }
 
+  function setClassVisible(id, on) {
+    const layer = layers.get(id);
+    if (!layer) return;
+    layer.points.visible = on;
+    if (on) hiddenClasses.delete(id);
+    else hiddenClasses.add(id);
+  }
+
+  function getClassCounts() {
+    const counts = {};
+    for (const [id, layer] of layers) counts[id] = layer.count;
+    return counts;
+  }
+
+  function setDayNight(on) {
+    nightShade.visible = on;
+  }
+
   const getSpeed = () => speed;
   const isLive = () => speed === 1 && Math.abs(simTime() - Date.now()) < 1500;
 
@@ -289,6 +353,9 @@ export function createGlobe(container, records, { onPick } = {}) {
     ensureWindow(simMs);
     writePositions(simMs);
     earth.rotation.y = gmstAt(new Date(simMs)) + EARTH_OFFSET;
+    const sun = sunEci(simMs);
+    const sunLength = Math.hypot(sun.x, sun.y, sun.z);
+    sunDirection.set(sun.x / sunLength, sun.z / sunLength, -sun.y / sunLength);
     if (trackedIndex >= 0 && Math.abs(simMs - pathCenterMs) > pathHalfMs / 2) buildPath(simMs);
     controls.update();
     renderer.render(scene, camera);
@@ -321,6 +388,7 @@ export function createGlobe(container, records, { onPick } = {}) {
     let bestD2 = PICK_RADIUS_PX * PICK_RADIUS_PX;
 
     for (let i = 0; i < count; i++) {
+      if (hiddenClasses.has(classOf[i])) continue;
       const x = positions[i * 3];
       const y = positions[i * 3 + 1];
       const z = positions[i * 3 + 2];
@@ -357,5 +425,5 @@ export function createGlobe(container, records, { onPick } = {}) {
   resize();
   frame();
 
-  return { setObserver, highlight, clearHighlight, jumpTo, goLive, isLive, simTime, setSpeed, getSpeed, setTracked };
+  return { setObserver, highlight, clearHighlight, jumpTo, goLive, isLive, simTime, setSpeed, getSpeed, setTracked, setDayNight, setClassVisible, getClassCounts };
 }

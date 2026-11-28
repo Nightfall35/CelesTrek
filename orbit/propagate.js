@@ -8,6 +8,8 @@ export function buildRecords(sats) {
         name: sat.OBJECT_NAME,
         id: sat.NORAD_CAT_ID,
         epoch: sat.EPOCH,
+        meanMotion: Number(sat.MEAN_MOTION),
+        eccentricity: Number(sat.ECCENTRICITY),
         satrec: satellite.json2satrec(sat)
       });
     } catch {}
