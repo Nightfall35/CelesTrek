@@ -19,8 +19,13 @@ export function sunEci(ms) {
   };
 }
 
+export function sunLookAt(observer, ms) {
+  const look = lookAnglesFromEci(observer, sunEci(ms), new Date(ms));
+  return { azimuth: look.azimuth, elevation: look.elevation };
+}
+
 export function sunElevationAt(observer, ms) {
-  return lookAnglesFromEci(observer, sunEci(ms), new Date(ms)).elevation;
+  return sunLookAt(observer, ms).elevation;
 }
 
 export function isSunlit(position, ms) {

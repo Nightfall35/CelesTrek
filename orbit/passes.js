@@ -73,6 +73,38 @@ function finish(satrec, observer, current, endMs, { darkSunDeg, visibleMinElDeg 
   };
 }
 
+export function passTrack(
+  satrec,
+  observer,
+  pass,
+  { stepMs = 10000, darkSunDeg = -6, visibleMinElDeg = 10 } = {}
+) {
+  const times = [];
+  for (let ms = pass.start; ms < pass.end; ms += stepMs) times.push(ms);
+  times.push(pass.end);
+
+  const samples = [];
+  for (const ms of times) {
+    const look = lookAnglesAt(satrec, observer, new Date(ms));
+    if (!look) continue;
+
+    const pv = eciAtMs(satrec, ms);
+    const dark = sunElevationAt(observer, ms) <= darkSunDeg;
+    const lit = Boolean(pv) && isSunlit(pv.position, ms);
+    const elevation = Math.max(0, look.elevation);
+
+    samples.push({
+      ms,
+      azimuth: look.azimuth,
+      elevation,
+      dark,
+      lit,
+      visible: dark && lit && elevation >= visibleMinElDeg
+    });
+  }
+  return samples;
+}
+
 export function findPasses(
   satrec,
   observer,

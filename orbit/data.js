@@ -2,6 +2,7 @@ const BASE = 'https://celestrak.org/NORAD/elements/gp.php';
 const TTL_MS = 2 * 60 * 60 * 1000;
 const DB_NAME = 'orbit';
 const STORE = 'celestrak';
+const FETCH_TIMEOUT_MS = 60000;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -47,15 +48,22 @@ export async function loadSatellites(group = 'stations') {
   const cached = await readCache(key);
   if (cached && Date.now() - cached.time < TTL_MS) return cached.sats;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
   try {
-    const res = await fetch(`${BASE}?GROUP=${encodeURIComponent(group)}&FORMAT=json`);
+    const res = await fetch(`${BASE}?GROUP=${encodeURIComponent(group)}&FORMAT=json`, {
+      signal: controller.signal
+    });
     if (!res.ok) throw new Error(`CelesTrak responded ${res.status}`);
     const sats = await res.json();
     await writeCache(key, { time: Date.now(), sats });
     return sats;
   } catch (err) {
     if (cached) return cached.sats;
-    throw err;
+    throw err.name === 'AbortError' ? new Error('CelesTrak timed out') : err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

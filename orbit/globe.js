@@ -13,8 +13,9 @@ const PICK_RADIUS_PX = 10;
 const CLICK_SLOP_PX = 4;
 const TEXTURE_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/planets/earth_atmos_2048.jpg';
 
-export function createGlobe(container, records, { onPick } = {}) {
-  const count = records.length;
+export function createGlobe(container, initialRecords, { onPick } = {}) {
+  let records = [];
+  let count = 0;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
@@ -81,33 +82,13 @@ export function createGlobe(container, records, { onPick } = {}) {
   marker.visible = false;
   earth.add(marker);
 
-  const stateA = new Float64Array(count * 6);
-  const stateB = new Float64Array(count * 6);
-  const positions = new Float32Array(count * 3);
-  const positionAttribute = new THREE.BufferAttribute(positions, 3);
-
-  const classOf = records.map(classify);
-  const members = new Map(CLASSES.map(c => [c.id, []]));
-  classOf.forEach((id, i) => members.get(id).push(i));
-
+  let stateA = new Float64Array(0);
+  let stateB = new Float64Array(0);
+  let positions = new Float32Array(0);
+  let positionAttribute = new THREE.BufferAttribute(positions, 3);
+  let classOf = [];
   const layers = new Map();
   const hiddenClasses = new Set();
-  for (const cls of CLASSES) {
-    const indices = members.get(cls.id);
-    if (!indices.length) continue;
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', positionAttribute);
-    geo.setIndex(new THREE.BufferAttribute(Uint32Array.from(indices), 1));
-
-    const layer = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({ color: cls.color, size: cls.size, sizeAttenuation: false })
-    );
-    layer.frustumCulled = false;
-    scene.add(layer);
-    layers.set(cls.id, { points: layer, count: indices.length });
-  }
 
   function makeMarkerPoints(color, size, n) {
     const array = new Float32Array(n * 3);
@@ -319,6 +300,55 @@ export function createGlobe(container, records, { onPick } = {}) {
     forceRefresh = true;
   }
 
+  function setRecords(next) {
+    for (const layer of layers.values()) {
+      scene.remove(layer.points);
+      layer.points.geometry.dispose();
+      layer.points.material.dispose();
+    }
+    layers.clear();
+
+    records = next;
+    count = next.length;
+    stateA = new Float64Array(count * 6);
+    stateB = new Float64Array(count * 6);
+    positions = new Float32Array(count * 3);
+    positionAttribute = new THREE.BufferAttribute(positions, 3);
+    classOf = next.map(classify);
+
+    const members = new Map(CLASSES.map(c => [c.id, []]));
+    classOf.forEach((id, i) => members.get(id).push(i));
+
+    for (const cls of CLASSES) {
+      const indices = members.get(cls.id);
+      if (!indices.length) continue;
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', positionAttribute);
+      geo.setIndex(new THREE.BufferAttribute(Uint32Array.from(indices), 1));
+
+      const layer = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({ color: cls.color, size: cls.size, sizeAttenuation: false })
+      );
+      layer.frustumCulled = false;
+      layer.visible = !hiddenClasses.has(cls.id);
+      scene.add(layer);
+      layers.set(cls.id, { points: layer, count: indices.length });
+    }
+
+    highlighted[0] = -1;
+    highlighted[1] = -1;
+    hl.pts.visible = false;
+    trackedIndex = -1;
+    tracked.pts.visible = false;
+    orbitLine.visible = false;
+    trackLine.visible = false;
+    forceRefresh = true;
+  }
+
+  const isClassVisible = id => !hiddenClasses.has(id);
+
   function setClassVisible(id, on) {
     const layer = layers.get(id);
     if (!layer) return;
@@ -421,9 +451,11 @@ export function createGlobe(container, records, { onPick } = {}) {
     onPick(pickAt(e.clientX, e.clientY));
   });
 
+  setRecords(initialRecords);
+
   window.addEventListener('resize', resize);
   resize();
   frame();
 
-  return { setObserver, highlight, clearHighlight, jumpTo, goLive, isLive, simTime, setSpeed, getSpeed, setTracked, setDayNight, setClassVisible, getClassCounts };
+  return { setObserver, highlight, clearHighlight, jumpTo, goLive, isLive, simTime, setSpeed, getSpeed, setTracked, setDayNight, setClassVisible, isClassVisible, getClassCounts, setRecords };
 }
