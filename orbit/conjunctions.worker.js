@@ -49,6 +49,7 @@ self.onmessage = ({ data }) => {
     self.postMessage({
       type: 'done',
       screened: count,
+      skipped: sats.length - count,
       events: events.map(e => ({
         idA: records[e.i].id,
         idB: records[e.j].id,

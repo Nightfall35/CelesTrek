@@ -10,6 +10,7 @@ export function buildRecords(sats) {
         epoch: sat.EPOCH,
         meanMotion: Number(sat.MEAN_MOTION),
         eccentricity: Number(sat.ECCENTRICITY),
+        group: sat.DEBRIS_EVENT,
         satrec: satellite.json2satrec(sat)
       });
     } catch {}

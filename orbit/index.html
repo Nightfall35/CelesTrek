@@ -20,7 +20,7 @@
     #timebar button.active { border-color: #5fd1ff; color: #5fd1ff; }
     .check { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: #8a96ad; }
     .check input { width: auto; }
-    #legend { display: grid; grid-template-columns: 1fr 1fr; gap: .1rem .6rem; margin-top: .4rem; }
+    #legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .1rem .6rem; margin-top: .4rem; }
     .swatch { width: .7rem; height: .7rem; border-radius: 50%; flex: none; }
     #panel { position: fixed; top: 1rem; right: 1rem; width: 320px; max-height: calc(100% - 2rem); overflow-y: auto; box-sizing: border-box; padding: .9rem; background: rgba(11, 15, 26, .88); border: 1px solid #243049; border-radius: 8px; }
     #panel h2 { margin: 0 0 .5rem; font-size: .95rem; color: #8a96ad; font-weight: 500; }
@@ -81,6 +81,8 @@
     <section>
       <h2>View</h2>
       <label class="check"><input id="showNight" type="checkbox" checked> Show day and night</label>
+      <label class="check"><input id="showDebris" type="checkbox"> Show space debris</label>
+      <div id="debrisStatus" class="note"></div>
       <div id="legend"></div>
     </section>
 
@@ -115,7 +117,8 @@
       <div class="row">
         <label>Miss distance under (km)<input id="threshold" type="number" min="0.1" max="50" step="any" value="10"></label>
       </div>
-      <button id="conjBtn" type="button">Screen all satellites</button>
+      <label class="check"><input id="conjDebris" type="checkbox"> Include space debris</label>
+      <button id="conjBtn" type="button" style="margin-top:.4rem">Screen all satellites</button>
       <div id="conjStatus" class="note"></div>
       <div id="conjList"></div>
       <div class="note">Predictions from public orbit data, not collision probabilities. Click a result to watch it on the globe.</div>
@@ -131,6 +134,7 @@
     import { drawSkyPlot } from './skyplot.js';
     import { buildIcs } from './ics.js';
     import { CLASSES } from './classify.js';
+    import { loadDebris } from './debris.js';
 
     const STORAGE_KEY = 'orbit:observer';
     const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -161,6 +165,9 @@
     const visibleOnly = $('visibleOnly');
     const showNight = $('showNight');
     const legend = $('legend');
+    const showDebris = $('showDebris');
+    const debrisStatus = $('debrisStatus');
+    const conjDebris = $('conjDebris');
     const skyPlot = $('skyPlot');
     const skyLegend = $('skyLegend');
     const icsBtn = $('icsBtn');
@@ -184,6 +191,9 @@
 
     try {
       let sats = [];
+      let baseSats = [];
+      let debrisSats = [];
+      let debrisLoading = false;
       let records = [];
       let indexById = new Map();
       let fullCatalog = false;
@@ -348,6 +358,47 @@
         redrawSky();
       }
 
+      function mergedSats(includeDebris) {
+        if (!includeDebris) return baseSats;
+        const known = new Set(baseSats.map(s => s.NORAD_CAT_ID));
+        return [...baseSats, ...debrisSats.filter(s => !known.has(s.NORAD_CAT_ID))];
+      }
+
+      function refreshCatalog() {
+        applyCatalog(mergedSats(showDebris.checked));
+      }
+
+      async function setDebris(on) {
+        if (!on) {
+          debrisSats = [];
+          debrisStatus.textContent = '';
+          refreshCatalog();
+          return;
+        }
+        if (debrisLoading) return;
+
+        debrisLoading = true;
+        debrisStatus.textContent = 'Loading debris…';
+        try {
+          const result = await loadDebris((done, total) => {
+            debrisStatus.textContent = `Loading debris… ${done}/${total}`;
+          });
+          if (!showDebris.checked) return;
+
+          debrisSats = result.sats;
+          refreshCatalog();
+
+          const loaded = result.loaded.map(e => `${e.label} ${e.count.toLocaleString()}`);
+          const failed = result.failed.map(e => `${e.label}: ${e.message}`);
+          debrisStatus.textContent = [
+            loaded.length ? `Loaded ${loaded.join(', ')}` : '',
+            failed.length ? `Unavailable: ${failed.join('; ')}` : ''
+          ].filter(Boolean).join('. ');
+        } finally {
+          debrisLoading = false;
+        }
+      }
+
       function applyCatalog(nextSats) {
         const keepId = selectedRecord()?.id;
         sats = nextSats;
@@ -375,19 +426,21 @@
         status.textContent = 'Loading satellites…';
 
         try {
-          applyCatalog(await loadSatellites('stations'));
-          status.textContent = `${records.length} stations. Loading the full catalog…`;
+          baseSats = await loadSatellites('stations');
+          refreshCatalog();
+          status.textContent = `${baseSats.length} stations. Loading the full catalog…`;
         } catch {
           status.textContent = 'Loading the full catalog…';
         }
 
         try {
-          applyCatalog(await loadSatellites('active'));
+          baseSats = await loadSatellites('active');
+          refreshCatalog();
           fullCatalog = true;
-          status.textContent = `${records.length} satellites`;
+          status.textContent = `${baseSats.length} satellites`;
         } catch (err) {
-          status.textContent = records.length
-            ? `Showing ${records.length} stations only (full catalog unavailable: ${err.message})`
+          status.textContent = baseSats.length
+            ? `Showing ${baseSats.length} stations only (full catalog unavailable: ${err.message})`
             : `No satellite data: ${err.message}`;
         }
       }
@@ -490,15 +543,16 @@
         redrawSky();
       }
 
-      function renderConjunctions(events, screened, thresholdKm) {
+      function renderConjunctions(events, screened, thresholdKm, skipped) {
         conjList.replaceChildren();
+        const skippedNote = skipped ? ` (${skipped} skipped: orbit data too old or invalid)` : '';
 
         if (!events.length) {
-          conjStatus.textContent = `No approaches under ${thresholdKm} km among ${screened} objects in the next 24 hours`;
+          conjStatus.textContent = `No approaches under ${thresholdKm} km among ${screened} objects in the next 24 hours${skippedNote}`;
           return;
         }
 
-        conjStatus.textContent = `${events.length} approaches under ${thresholdKm} km among ${screened} objects`;
+        conjStatus.textContent = `${events.length} approaches under ${thresholdKm} km among ${screened} objects${skippedNote}`;
 
         const sorted = [...events].sort((a, b) => a.missKm - b.missKm).slice(0, 50);
         for (const ev of sorted) {
@@ -512,7 +566,10 @@
           row.addEventListener('click', () => {
             const a = indexById.get(ev.idA);
             const b = indexById.get(ev.idB);
-            if (a === undefined || b === undefined) return;
+            if (a === undefined || b === undefined) {
+              conjStatus.textContent = 'Tick “Show space debris” to see this object on the globe';
+              return;
+            }
             globe.highlight(a, b);
             globe.setSpeed(1);
             globe.jumpTo(ev.tcaMs - 20000);
@@ -536,6 +593,12 @@
           return;
         }
 
+        const includeDebris = conjDebris.checked;
+        if (includeDebris && !debrisSats.length) {
+          conjStatus.textContent = 'Tick “Show space debris” first so the debris data is loaded';
+          return;
+        }
+
         if (worker) worker.terminate();
         conjList.replaceChildren();
         conjBtn.disabled = true;
@@ -553,7 +616,7 @@
             conjStatus.textContent = `Screening failed: ${data.message}`;
             return;
           }
-          renderConjunctions(data.events, data.screened, thresholdKm);
+          renderConjunctions(data.events, data.screened, thresholdKm, data.skipped);
         };
 
         worker.onerror = e => {
@@ -561,7 +624,7 @@
           conjStatus.textContent = `Worker error: ${e.message || 'failed to start'}`;
         };
 
-        worker.postMessage({ sats, startMs: Date.now(), hours: 24, thresholdKm, minRelKms: 0.1 });
+        worker.postMessage({ sats: mergedSats(includeDebris), startMs: Date.now(), hours: 24, thresholdKm, minRelKms: 0.1 });
       }
 
       $('geoBtn').addEventListener('click', () => {
@@ -606,6 +669,11 @@
       showOrbit.addEventListener('change', updateTracked);
       visibleOnly.addEventListener('change', renderPasses);
       showNight.addEventListener('change', () => globe.setDayNight(showNight.checked));
+      showDebris.addEventListener('change', () => {
+        setDebris(showDebris.checked).catch(err => {
+          debrisStatus.textContent = `Failed to load debris: ${err.message}`;
+        });
+      });
       icsBtn.addEventListener('click', downloadCalendar);
       $('infoClose').addEventListener('click', () => {
         clearSelection();
