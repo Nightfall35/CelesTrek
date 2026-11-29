@@ -4,9 +4,7 @@
 
 CelesTrek runs entirely in your web browser. It downloads public orbit data, works out where every satellite is right now, and draws them moving around a 3D Earth. Then it answers practical questions: when does the space station pass over my house, can I actually see it, and which objects are about to pass dangerously close to each other?
 
-## Demo
 
-> **Demo video:** _(add the video here)_
 
 ## What you can do
 
