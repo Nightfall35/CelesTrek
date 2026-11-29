@@ -19,9 +19,7 @@ CelesTrek runs entirely in your web browser. It downloads public orbit data, wor
 - **Control time.** Pause, or run at 10×, 60× or 600× speed, and see the orbit path and ground track of the satellite you picked.
 - **Day and night** are shaded on the globe, so you can see where the sun is.
 
-## Try it
 
-**Online:** _(add your link here once it is published)_
 
 **On your own computer:**
 
